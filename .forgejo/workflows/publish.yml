@@ -43,15 +43,14 @@ jobs:
           }
           if (existing.status !== 404) fail(`looking up ${tag} returned HTTP ${existing.status}`);
 
-          const read = async (path) => {
+          const read = async (path, otherwise) => {
             const answer = await fetch(`${API}/${path}`, { headers });
-            if (!answer.ok) fail(`reading ${path} returned HTTP ${answer.status}`);
-            return answer.json();
+            return answer.ok ? answer.json() : otherwise;
           };
-          const releases = (await read("tags?limit=50")).map(({ name }) => name).filter((name) => /^v\d+$/.test(name));
+          const releases = (await read("tags?limit=50", [])).map(({ name }) => name).filter((name) => /^v\d+$/.test(name));
           const previous = releases.sort((a, b) => b.slice(1) - a.slice(1))[0];
           if (process.env.EVENT === "push" && previous) {
-            const { commits } = await read(`compare/${previous}...${SHA}`);
+            const { commits } = await read(`compare/${previous}...${SHA}`, { commits: [] });
             const changes = commits.filter(({ parents }) => parents.length < 2).map(({ commit }) => commit);
             const onlyUpdates = changes.length > 0 && changes.every(({ author }) => author.email.startsWith("renovate@"));
             if (onlyUpdates && !changes.some(({ message }) => message.includes("[SECURITY]"))) {

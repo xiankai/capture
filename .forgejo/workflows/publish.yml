@@ -22,6 +22,7 @@ jobs:
           API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
           RUN_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
         run: |
           node --input-type=module <<'EOF'
           const { API, RUN_TOKEN, SHA } = process.env;
@@ -41,6 +42,22 @@ jobs:
             process.exit(0);
           }
           if (existing.status !== 404) fail(`looking up ${tag} returned HTTP ${existing.status}`);
+
+          const read = async (path, otherwise) => {
+            const answer = await fetch(`${API}/${path}`, { headers });
+            return answer.ok ? answer.json() : otherwise;
+          };
+          const releases = (await read("tags?limit=50", [])).map(({ name }) => name).filter((name) => /^v\d+$/.test(name));
+          const previous = releases.sort((a, b) => b.slice(1) - a.slice(1))[0];
+          if (process.env.EVENT === "push" && previous) {
+            const { commits } = await read(`compare/${previous}...${SHA}`, { commits: [] });
+            const changes = commits.filter(({ parents }) => parents.length < 2).map(({ commit }) => commit);
+            const onlyUpdates = changes.length > 0 && changes.every(({ author }) => author.email.startsWith("renovate@"));
+            if (onlyUpdates && !changes.some(({ message }) => message.includes("[SECURITY]"))) {
+              console.log(`Only dependency updates since ${previous}; they go out with the next release.`);
+              process.exit(0);
+            }
+          }
 
           const created = await fetch(`${API}/tags`, { method: "POST", headers, body: JSON.stringify({ tag_name: tag, target: SHA }) });
           if (!created.ok) fail(`creating ${tag} returned HTTP ${created.status}: ${(await created.text()).slice(0, 200)}`);
